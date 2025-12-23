@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Medication Calendar PWA</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <!-- PWA Manifest -->
+    <link
+      rel="manifest"
+      href='data:application/json,{
+  "name":"Medication Tracker",
+  "short_name":"Meds",
+  "start_url":".",
+  "display":"standalone",
+  "background_color":"#ffffff",
+  "theme_color":"#ffffff"
+}'
+    />
+
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        padding: 16px;
+        overflow-x: auto;
+      }
+      h1 {
+        text-align: center;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        min-width: 1000px;
+      }
+      th,
+      td {
+        border: 1px solid #ccc;
+        padding: 6px;
+        text-align: center;
+        font-size: 14px;
+      }
+      th {
+        background: #f3f3f3;
+      }
+      .time-col {
+        text-align: left;
+        white-space: nowrap;
+      }
+      .past {
+        background: #f7f7f7;
+        color: #999;
+      }
+      .today {
+        background: #fffbe6;
+      }
+      .future {
+        background: #fafafa;
+      }
+      .missed {
+        background: #ffecec;
+      }
+      .footer {
+        margin-top: 12px;
+        text-align: center;
+        font-size: 0.85em;
+        color: #666;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>💊 Medication Calendar</h1>
+    <div id="table"></div>
+
+    <div class="footer">
+      Auto-extending calendar · Offline-ready · Installable PWA
+    </div>
+
+    <script>
+      /* ================= CONFIG ================= */
+
+      const START_DATE = new Date("2025-12-24");
+      const DAYS_AHEAD = 7;
+
+      const MEDS = [
+        { name: "Baladex", times: ["09:30", "15:30", "21:30"] },
+        { name: "Folik", times: ["09:30"] },
+        { name: "Rinopanteina", times: ["10:00", "16:00", "22:00"] },
+        { name: "Isla Moos", times: ["10:00", "14:00", "18:00", "22:00"] },
+        { name: "Vitamin D", times: ["09:30"] },
+        { name: "Vitamin C", times: ["12:00"] },
+      ];
+
+      /* ================= STORAGE ================= */
+
+      const load = () => JSON.parse(localStorage.getItem("meds") || "{}");
+      const save = (d) => localStorage.setItem("meds", JSON.stringify(d));
+      const todayStr = () => new Date().toISOString().slice(0, 10);
+
+      /* ================= DATE RANGE ================= */
+
+      function buildDates() {
+        const dates = [];
+        const today = new Date();
+        const start = new Date(START_DATE);
+        const end = new Date(today);
+        end.setDate(end.getDate() + DAYS_AHEAD);
+
+        for (let d = start; d <= end; d.setDate(d.getDate() + 1)) {
+          dates.push(new Date(d));
+        }
+        return dates;
+      }
+
+      /* ================= TABLE ================= */
+
+      function render() {
+        const data = load();
+        const table = document.createElement("table");
+        const dates = buildDates();
+
+        const thead = document.createElement("thead");
+        const hrow = document.createElement("tr");
+        hrow.innerHTML = "<th>Medication / Time</th>";
+        dates.forEach((d) => {
+          const th = document.createElement("th");
+          th.textContent = d.toLocaleDateString(undefined, {
+            day: "2-digit",
+            month: "short",
+          });
+          hrow.appendChild(th);
+        });
+        thead.appendChild(hrow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        const now = new Date();
+
+        MEDS.forEach((med) => {
+          med.times.forEach((time) => {
+            const row = document.createElement("tr");
+            const label = document.createElement("td");
+            label.className = "time-col";
+            label.textContent = `${med.name} – ${time}`;
+            row.appendChild(label);
+
+            dates.forEach((d) => {
+              const dStr = d.toISOString().slice(0, 10);
+              const key = `${med.name}|${time}|${dStr}`;
+              const td = document.createElement("td");
+
+              const doseTime = new Date(d);
+              const [h, m] = time.split(":");
+              doseTime.setHours(h, m, 0, 0);
+
+              if (dStr < todayStr()) {
+                td.className = "past";
+                td.textContent = data[key] ? "✔️" : "❌";
+              } else if (dStr === todayStr()) {
+                if (doseTime < now && !data[key]) {
+                  td.className = "missed";
+                  td.textContent = "⚠️";
+                } else {
+                  td.className = "today";
+                  const cb = document.createElement("input");
+                  cb.type = "checkbox";
+                  cb.checked = !!data[key];
+                  cb.onchange = () => {
+                    data[key] = cb.checked;
+                    save(data);
+                    render();
+                  };
+                  td.appendChild(cb);
+                }
+              } else {
+                td.className = "future";
+              }
+              row.appendChild(td);
+            });
+
+            tbody.appendChild(row);
+          });
+        });
+
+        table.appendChild(tbody);
+        document.getElementById("table").replaceChildren(table);
+      }
+
+      /* ================= NOTIFICATIONS ================= */
+
+      function notifyMissed() {
+        if (Notification.permission !== "granted") return;
+        const data = load();
+        const now = new Date();
+
+        MEDS.forEach((med) => {
+          med.times.forEach((time) => {
+            const key = `${med.name}|${time}|${todayStr()}`;
+            const [h, m] = time.split(":");
+            const t = new Date();
+            t.setHours(h, m, 0, 0);
+
+            if (t < now && !data[key]) {
+              new Notification("Missed dose", {
+                body: `${med.name} at ${time} was missed`,
+              });
+            }
+          });
+        });
+      }
+
+      /* ================= SERVICE WORKER ================= */
+
+      if ("serviceWorker" in navigator) {
+        const sw = `
+    self.addEventListener("install", e => {
+      e.waitUntil(caches.open("meds").then(c => c.addAll(["./"])));
+    });
+    self.addEventListener("fetch", e => {
+      e.respondWith(
+        caches.match(e.request).then(r => r || fetch(e.request))
+      );
+    });
+  `;
+        const blob = new Blob([sw], { type: "text/javascript" });
+        navigator.serviceWorker.register(URL.createObjectURL(blob));
+      }
+
+      /* ================= INIT ================= */
+
+      Notification.requestPermission();
+      render();
+      setInterval(render, 60000);
+      setTimeout(notifyMissed, 60000);
+    </script>
+  </body>
+</html>
